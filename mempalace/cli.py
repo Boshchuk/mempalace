@@ -333,15 +333,39 @@ def cmd_init(args):
     # Pass 1: discover entities — manifests + git authors first, prose detection
     # as supplement for names mentioned only in docs/notes. Optional phase-2
     # LLM refinement runs inside discover_entities when llm_provider is given.
-    print(f"\n  Scanning for entities in: {args.dir}")
-    if languages_tuple != ("en",):
-        print(f"  Languages: {', '.join(languages_tuple)}")
-    detected = discover_entities(
-        args.dir,
-        languages=languages_tuple,
-        llm_provider=llm_provider,
-        corpus_origin=corpus_origin,
-    )
+    # --entities-from-file (issue #1531): users on non-git VCS pre-generate
+    # the entities file from their own tooling and bypass auto-detection.
+    entities_from_file = getattr(args, "entities_from_file", None)
+    if entities_from_file:
+        entities_path = Path(entities_from_file).expanduser().resolve()
+        if not entities_path.is_file():
+            print(
+                f"  ERROR: --entities-from-file path not found: {entities_path}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        print(f"\n  Loading entities from: {entities_path}")
+        with open(entities_path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        loaded.setdefault("people", [])
+        loaded.setdefault("projects", [])
+        loaded.setdefault("topics", [])
+        loaded.setdefault("uncertain", [])
+        print(
+            f"  Loaded {len(loaded['people'])} people, "
+            f"{len(loaded['projects'])} projects — skipping auto-detection."
+        )
+        detected = loaded
+    else:
+        print(f"\n  Scanning for entities in: {args.dir}")
+        if languages_tuple != ("en",):
+            print(f"  Languages: {', '.join(languages_tuple)}")
+        detected = discover_entities(
+            args.dir,
+            languages=languages_tuple,
+            llm_provider=llm_provider,
+            corpus_origin=corpus_origin,
+        )
     total = (
         len(detected["people"])
         + len(detected["projects"])
@@ -349,7 +373,11 @@ def cmd_init(args):
         + len(detected["uncertain"])
     )
     if total > 0:
-        confirmed = confirm_entities(detected, yes=getattr(args, "yes", False))
+        if entities_from_file:
+            # File contents IS the confirmed set — no detection ran, nothing to confirm
+            confirmed = detected
+        else:
+            confirmed = confirm_entities(detected, yes=getattr(args, "yes", False))
         # Save confirmed entities to <project>/entities.json (per-project
         # audit trail — user can inspect or hand-edit) AND merge into the
         # global registry the miner reads at mine time. Topics are kept
@@ -1245,6 +1273,21 @@ def main():
             "LLM is configured via an environment-variable API key (issue #26). "
             "Use this in CI / non-interactive runs where you've already decided "
             "the external send is acceptable."
+        ),
+    )
+    p_init.add_argument(
+        "--entities-from-file",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Load entities from a pre-existing JSON file instead of running "
+            "auto-detection. File MUST be a JSON object with 'people' and "
+            "'projects' keys (lists of strings); 'topics' and 'uncertain' are "
+            "optional. When given, skips entity auto-detection (no scanning, "
+            "no LLM calls, no confirm prompt) and uses the file's contents as "
+            "the canonical entities. Useful for non-git VCS workspaces (Plastic, "
+            "Perforce, SVN) where the built-in git-based detection sees nothing "
+            "— generate the file from your VCS tooling and pass it here."
         ),
     )
 
