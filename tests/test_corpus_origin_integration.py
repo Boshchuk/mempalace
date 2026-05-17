@@ -1345,11 +1345,13 @@ def test_no_internal_coordination_jargon_in_source_or_tests():
     leak_re = re.compile(r"(Phase ?[12]|Igor's review|Igor's spec)", re.IGNORECASE)
     section_re = re.compile(r"§ ?[0-9]")
 
-    # Allowlist: pre-existing RFC/spec references in source-adapter and
-    # backends packages are NOT internal phase markers.
+    # Allowlist: pre-existing RFC/spec references in source-adapter,
+    # backends, and VCS-provider (RFC 003) packages are NOT internal phase
+    # markers.
     allowed_section_paths = (
         "mempalace/sources/",
         "mempalace/backends/",
+        "mempalace/vcs/",
         "mempalace/knowledge_graph.py",
         "mempalace/i18n/",
         "tests/test_sources.py",

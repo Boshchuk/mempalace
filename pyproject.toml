@@ -50,6 +50,13 @@ chroma = "mempalace.backends.chroma:ChromaBackend"
 # (``mempalace-source-cursor``, ``mempalace-source-git``, …) register here.
 [project.entry-points."mempalace.sources"]
 
+# RFC 003 VCS-provider entry-point group. The built-in git provider is the
+# reference implementation; third-party packages (``mempalace-vcs-plastic``,
+# ``mempalace-vcs-p4``, …) register here to add non-git VCS support without
+# patching core. See docs/rfcs/003-vcs-provider-plugin-spec.md and #1531.
+[project.entry-points."mempalace.vcs"]
+git = "mempalace.vcs.git:GitVCSProvider"
+
 [project.optional-dependencies]
 dev = ["pytest>=7.0", "pytest-cov>=4.0", "ruff>=0.4.0", "psutil>=5.9"]
 spellcheck = ["autocorrect>=2.0"]

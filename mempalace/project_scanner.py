@@ -442,31 +442,64 @@ def _dedupe_people(
 
 
 def scan(root: str | os.PathLike) -> tuple[list[ProjectInfo], list[PersonInfo]]:
-    """Scan `root` for projects and people. Returns (projects, people) sorted."""
+    """Scan `root` for projects and people. Returns (projects, people) sorted.
+
+    RFC 003: VCS access goes through registered providers discovered via the
+    ``mempalace.vcs`` entry-point group. The built-in git provider is the
+    sole registration in stock MemPalace; third-party packages (e.g.
+    ``mempalace-vcs-plastic``) add Plastic / Perforce / SVN / etc. without
+    patching core. Stock-install output is byte-identical to the previous
+    git-only implementation because the git provider is unchanged behavior.
+    """
     root_path = Path(root).expanduser().resolve()
     if not root_path.is_dir():
         return [], []
 
-    repos = find_git_repos(root_path)
+    from .vcs.registry import load_providers
 
-    # Identify current user from first repo's git config, fall back to global
+    providers = load_providers()
+    repos_by_provider: list = []
+    for provider in providers:
+        try:
+            for repo in provider.find_repos(root_path):
+                repos_by_provider.append((provider, repo))
+        except Exception:  # noqa: BLE001 — broken provider must not kill scan()
+            continue
+
+    # Identity: first repo's per-workspace identity, else any provider's global
     me_name, me_email = "", ""
-    if repos:
-        me_name, me_email = _git_user_identity(repos[0])
+    if repos_by_provider:
+        first_provider, first_repo = repos_by_provider[0]
+        try:
+            ident = first_provider.get_identity(first_repo)
+            me_name, me_email = ident.name, ident.email
+        except Exception:  # noqa: BLE001
+            pass
     if not me_name and not me_email:
-        me_name, me_email = _global_git_identity()
+        for provider in providers:
+            try:
+                ident = provider.get_identity(None)
+                if ident.name or ident.email:
+                    me_name, me_email = ident.name, ident.email
+                    break
+            except Exception:  # noqa: BLE001
+                continue
 
     projects: dict[str, ProjectInfo] = {}
     all_commits: list[tuple[str, str, str]] = []
 
-    for repo in repos:
+    for provider, repo in repos_by_provider:
         manifests = _collect_manifest_names(repo)
         if manifests:
             manifest_file, proj_name, _ = manifests[0]
         else:
             manifest_file, proj_name = None, repo.name
 
-        authors = _git_authors(repo)
+        try:
+            author_persons = provider.get_authors(repo)
+        except Exception:  # noqa: BLE001
+            author_persons = []
+        authors = [(p.name, p.email) for p in author_persons]
         non_bot_authors = [(name, email) for name, email in authors if not _is_bot(name, email)]
         total_commits = len(non_bot_authors)
         user_commits = 0
@@ -492,7 +525,7 @@ def scan(root: str | os.PathLike) -> tuple[list[ProjectInfo], list[PersonInfo]]:
             name=proj_name,
             repo_root=repo,
             manifest=manifest_file,
-            has_git=True,
+            has_git=True,  # legacy field name — true when any VCS provider claimed the repo
             total_commits=total_commits,
             user_commits=user_commits,
             is_mine=is_mine,
@@ -503,8 +536,8 @@ def scan(root: str | os.PathLike) -> tuple[list[ProjectInfo], list[PersonInfo]]:
 
     people = _dedupe_people(all_commits)
 
-    # Handle case: root has manifests but no git repo anywhere
-    if not repos:
+    # Handle case: root has manifests but no VCS provider claimed it
+    if not repos_by_provider:
         manifests = _collect_manifest_names(root_path)
         for manifest_file, proj_name, _dirpath in manifests:
             if proj_name in projects:
